@@ -1,5 +1,4 @@
 from pathlib import Path
-import re
 import sys
 
 root = Path(sys.argv[1])
@@ -78,9 +77,9 @@ launch_code = """    private fun prepareAndLaunch(loginOnly: Boolean = false) {
         val launcher = File(bin, "xdg-open")
         launcher.writeText(
             "#!/system/bin/sh\\n" +
-            "URL=\\\"$1\\\"\\n" +
-            "case \\\"$URL\\\" in http://*|https://*) ;; *) exit 2 ;; esac\\n" +
-            "exec /system/bin/am start -a android.intent.action.VIEW -d \\\"$URL\\\"\\n"
+            "URL=\\\"\$1\\\"\\n" +
+            "case \\\"\$URL\\\" in http://*|https://*) ;; *) exit 2 ;; esac\\n" +
+            "exec /system/bin/am start -a android.intent.action.VIEW -d \\\"\$URL\\\"\\n"
         )
         Os.chmod(launcher.absolutePath, 0x1ED)
     }
@@ -328,16 +327,11 @@ s = s[:start] + handler + s[end:]
 main.write_text(s)
 
 cs = client.read_text()
-old_finished = re.compile(r"    override fun onSessionFinished\\(@NonNull finishedSession: TerminalSession\\) \\{.*?\\n    \\}", re.S)
-cs, count = old_finished.subn(
-    "    override fun onSessionFinished(@NonNull finishedSession: TerminalSession) {\\n"
-    "        activity.onTerminalSessionFinished(finishedSession.exitStatus)\\n"
-    "    }",
-    cs,
-    count=1,
-)
-if count != 1:
-    raise SystemExit("session finished callback anchor mismatch")
+begin = cs.index("    override fun onSessionFinished")
+finish = cs.index("\n    }", begin) + len("\n    }")
+cs = cs[:begin] + """    override fun onSessionFinished(@NonNull finishedSession: TerminalSession) {
+        activity.onTerminalSessionFinished(finishedSession.exitStatus)
+    }""" + cs[finish:]
 client.write_text(cs)
 
 finished_handler = """
