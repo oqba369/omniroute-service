@@ -1,0 +1,114 @@
+name: Build Freebuff Android APK
+
+on:
+  push:
+    branches:
+      - freebuff-phone-agent
+    paths:
+      - ".github/workflows/build-freebuff-apk.yml"
+  workflow_dispatch:
+    inputs:
+      freebuff_version:
+        description: "Freebuff npm version (blank = latest)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-engine-assets:
+    name: Build ARM64 Freebuff runtime
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout Android wrapper source
+        uses: actions/checkout@v4
+        with:
+          repository: alitis0O7/freebuff-terminal
+          ref: main
+          path: freebuff-terminal
+
+      - name: Install glibc build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison texinfo gawk python3 curl tar gzip
+
+      - name: Set Android 8 / Linux 3.18 compatibility baseline
+        working-directory: freebuff-terminal
+        run: |
+          # Galaxy A7 2017 SM-A720F Android 8 stock kernel is Linux 3.18.x.
+          sed -i 's/--enable-kernel=4.9/--enable-kernel=3.18/' scripts/build-glibc.sh
+          grep -- '--enable-kernel=3.18' scripts/build-glibc.sh
+
+      - name: Download ARM64 Freebuff engine
+        working-directory: freebuff-terminal
+        run: bash scripts/fetch-assets.sh
+        env:
+          FREEBUFF_VERSION: ${{ inputs.freebuff_version || '' }}
+
+      - name: Cache glibc build tree
+        uses: actions/cache@v4
+        with:
+          path: /tmp/glibc-work
+          key: freebuff-glibc-2.41-linux318-${{ hashFiles('freebuff-terminal/scripts/build-glibc.sh') }}
+
+      - name: Build glibc for older Android kernel
+        working-directory: freebuff-terminal
+        run: bash scripts/build-glibc.sh
+        env:
+          GLIBC_VERSION: "2.41"
+          GLIBC_KEEP_WORK: "1"
+
+      - name: Validate bundled engine
+        working-directory: freebuff-terminal
+        run: bash scripts/validate-assets.sh
+
+      - name: Upload ARM64 runtime assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: freebuff-runtime-arm64
+          path: freebuff-terminal/app/src/main/assets
+          retention-days: 1
+
+  build-apk:
+    name: Assemble Android APK
+    needs: build-engine-assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Android wrapper source
+        uses: actions/checkout@v4
+        with:
+          repository: alitis0O7/freebuff-terminal
+          ref: main
+          path: freebuff-terminal
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download ARM64 runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: freebuff-runtime-arm64
+          path: freebuff-runtime
+
+      - name: Install runtime into Android assets
+        run: |
+          mkdir -p freebuff-terminal/app/src/main/assets
+          cp -a freebuff-runtime/. freebuff-terminal/app/src/main/assets/
+          find freebuff-terminal/app/src/main/assets -maxdepth 2 -type f -printf '%p %s bytes\\n' | sort
+
+      - name: Build APK
+        working-directory: freebuff-terminal
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Upload Freebuff APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freebuff-Android-APK
+          path: freebuff-terminal/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
