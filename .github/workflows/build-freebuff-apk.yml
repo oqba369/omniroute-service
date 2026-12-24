@@ -6,6 +6,7 @@ on:
       - freebuff-phone-agent
     paths:
       - ".github/workflows/build-freebuff-apk.yml"
+      - "freebuff-overlay/**"
   workflow_dispatch:
     inputs:
       freebuff_version:
@@ -76,12 +77,23 @@ jobs:
     needs: build-engine-assets
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout Freebuff Android customizations
+        uses: actions/checkout@v4
+        with:
+          ref: freebuff-phone-agent
+          path: freebuff-custom
+
       - name: Checkout Android wrapper source
         uses: actions/checkout@v4
         with:
           repository: alitis0O7/freebuff-terminal
           ref: main
           path: freebuff-terminal
+
+      - name: Apply Android app customizations
+        run: |
+          cp freebuff-custom/freebuff-overlay/app/src/main/java/com/freebuff/terminal/ExecutionModeSupport.kt freebuff-terminal/app/src/main/java/com/freebuff/terminal/ExecutionModeSupport.kt
+          python3 freebuff-custom/freebuff-overlay/patches/apply_android_patches.py freebuff-terminal
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
