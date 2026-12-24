@@ -87,7 +87,7 @@ toolbar = """    private fun buildToolbar(): View {
         }
         modeButton = toolbarButton("MODE: NORMAL") { showModePicker() }
         bar.addView(modeButton, LinearLayout.LayoutParams(0, dp(38), 1f))
-        bar.addView(toolbarButton("SIGN IN") { restart(loginOnly = true) })
+        bar.addView(toolbarButton("OPEN / SIGN IN") { restart() })
         return bar
     }
 
