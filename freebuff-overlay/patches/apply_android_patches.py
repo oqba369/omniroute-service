@@ -31,7 +31,9 @@ once('private var cwd: String = ""',
      'private var cwd: String = ""\n'
      "    private var deviceToolsMode: ExecutionMode = ExecutionMode.NORMAL\n"
      "    private lateinit var modeButton: TextView\n"
-     "    private var loginFlowActive: Boolean = false", "activity state")
+     "    private var loginFlowActive: Boolean = false\n"
+     "    private var loginBrowserLaunched: Boolean = false\n"
+     "    private var pendingLoginUrl: String? = null", "activity state")
 
 once("""        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -55,7 +57,7 @@ once("""        val root = LinearLayout(this).apply {
 start = s.index("    private fun prepareAndLaunch() {")
 end = s.index("    // ---------------------------------------------------------------------\n    // Extra-keys bar", start)
 launch_code = """    private fun prepareAndLaunch(loginOnly: Boolean = false) {
-        if (loginOnly) loginFlowActive = true
+        if (loginOnly) {\n            loginFlowActive = true\n            loginBrowserLaunched = false\n            pendingLoginUrl = null\n        }
         Toast.makeText(this, "Preparing Freebuff engine...", Toast.LENGTH_LONG).show()
         Thread {
             try {
@@ -236,6 +238,27 @@ toolbar = """    private fun buildToolbar(): View {
         }
     }
 
+    internal fun inspectLoginOutput(changedSession: TerminalSession) {
+        if (!loginFlowActive || loginBrowserLaunched) return
+        val transcript = try {
+            changedSession.getEmulator()?.getScreen()?.getTranscriptTextWithFullLinesJoined() ?: ""
+        } catch (_: Exception) { "" }
+        val url = transcript.split(Regex("\\s+"))
+            .firstOrNull { it.startsWith("https://freebuff.com/login?") }
+            ?.trimEnd('.', ',', ')', ']', '>')
+        if (url.isNullOrBlank()) return
+        loginBrowserLaunched = true
+        pendingLoginUrl = url
+        runOnUiThread {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (e: ActivityNotFoundException) {
+                setClipboardText(url)
+                showToast("Browser unavailable. Sign-in URL copied to clipboard.")
+            }
+        }
+    }
+
 """
 insert = s.index("    private fun buildExtraKeysBar()")
 s = s[:insert] + toolbar + s[insert:]
@@ -327,6 +350,12 @@ s = s[:start] + handler + s[end:]
 main.write_text(s)
 
 cs = client.read_text()
+text_start = cs.index("    override fun onTextChanged")
+text_end = cs.index("\n    }", text_start) + len("\n    }")
+cs = cs[:text_start] + """    override fun onTextChanged(@NonNull changedSession: TerminalSession) {
+        activity.terminalView.onScreenUpdated()
+        activity.inspectLoginOutput(changedSession)
+    }""" + cs[text_end:]
 begin = cs.index("    override fun onSessionFinished")
 finish = cs.index("\n    }", begin) + len("\n    }")
 cs = cs[:begin] + """    override fun onSessionFinished(@NonNull finishedSession: TerminalSession) {
