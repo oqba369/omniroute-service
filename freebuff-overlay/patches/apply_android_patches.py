@@ -15,8 +15,8 @@ def once(old, new, label):
 once("import android.app.Activity\nimport android.content.ActivityNotFoundException",
      "import android.app.Activity\nimport android.app.AlertDialog\nimport android.content.ActivityNotFoundException", "imports")
 once("import android.os.Environment\n", "import android.os.Environment\nimport android.system.Os\n", "os import")
-once("import android.widget.Toast\n\nclass MainActivity",
-     "import android.widget.Toast\nimport java.io.File\nimport java.io.FileOutputStream\n\nclass MainActivity", "file imports")
+once("import android.widget.Toast\n",
+     "import android.widget.Toast\nimport java.io.File\nimport java.io.FileOutputStream\n", "file imports")
 once("private const val REQ_PICK_DIR = 1001\n    }",
      "private const val REQ_PICK_DIR = 1001\n        private const val REQ_IMPORT_RISH = 1002\n        private const val REQ_IMPORT_RISH_DEX = 1003\n    }", "request codes")
 once('private var cwd: String = ""',
