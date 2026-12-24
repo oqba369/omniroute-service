@@ -1,309 +1,143 @@
 package com.freebuff.terminal
 
 import android.content.Context
-import android.system.Os
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
+/**
+ * Elevated execution is deliberately isolated from the Freebuff agent.
+ *
+ * The Freebuff CLI always runs as this app's normal Android UID. These
+ * backends are only used for the fixed, read-only device diagnostics below;
+ * they do not expose an arbitrary root shell to the agent.
+ */
 enum class ExecutionMode(val title: String, val detail: String) {
-    NORMAL("Normal", "App permissions"),
-    ROOT("Root", "Magisk root · UID 0"),
-    ADB("ADB shell", "Android shell · UID 2000"),
-    SHIZUKU("Shizuku", "Shizuku rish shell"),
+    NORMAL("Normal", "App UID"),
+    ROOT("Root", "Magisk su · UID 0"),
+    ADB("ADB shell", "Shizuku shell UID 2000"),
+    SHIZUKU("Shizuku", "Shizuku-authorized diagnostics"),
 }
 
-data class PreparedLaunch(
-    val executable: String,
-    val arguments: Array<String>,
-    val environment: Array<String>,
-    val workingDirectory: String,
-)
+enum class DeviceDiagnostic(val title: String, val argv: List<String>) {
+    IDENTITY("Current identity", listOf("/system/bin/id")),
+    DEVICE_INFO("Device and Android version", listOf("/system/bin/getprop", "ro.product.model")),
+    ANDROID_VERSION("Android release and SDK", listOf("/system/bin/getprop", "ro.build.version.release")),
+    NETWORK_INTERFACES("Network interfaces", listOf("/system/bin/ip", "address")),
+    NETWORK_ROUTES("Network routes", listOf("/system/bin/ip", "route")),
+    WIFI_STATUS("Wi-Fi service status", listOf("/system/bin/dumpsys", "wifi")),
+    STORAGE("Storage usage", listOf("/system/bin/df", "-h")),
+    THIRD_PARTY_APPS("User-installed package names", listOf("/system/bin/pm", "list", "packages", "-3")),
+}
 
 object ExecutionModeSupport {
-    private const val SHARED_ROOT = "/data/local/tmp/freebuff-terminal-runtime"
-    private const val SHELL_HOME = "/data/local/tmp/freebuff-terminal-shell-home"
-    private const val ROOT_HOME = "/data/local/tmp/freebuff-terminal-root-home"
-    private const val WORK_DIR = "/data/local/tmp/freebuff-terminal-work"
+    private const val COMMAND_TIMEOUT_SECONDS = 20L
+    private const val MAX_OUTPUT_CHARS = 12000
 
-    fun hasRish(context: Context): Boolean {
-        val dir = File(context.filesDir, "shizuku")
-        return File(dir, "rish").canExecute() && File(dir, "rish_shizuku.dex").isFile
+    private fun shizukuDir(context: Context) = File(context.filesDir, "shizuku")
+    private fun rishFile(context: Context) = File(shizukuDir(context), "rish")
+    private fun rishDexFile(context: Context) = File(shizukuDir(context), "rish_shizuku.dex")
+
+    fun hasRish(context: Context): Boolean =
+        rishFile(context).isFile && rishDexFile(context).isFile
+
+    fun describe(mode: ExecutionMode): String = when (mode) {
+        ExecutionMode.NORMAL -> "Runs the selected read-only diagnostic as the Freebuff app UID."
+        ExecutionMode.ROOT -> "Requests Magisk/su authorization for the selected read-only diagnostic only. Freebuff itself remains sandboxed."
+        ExecutionMode.ADB -> "Uses Shizuku only when its server identity is Android shell UID 2000. On Android 8, Shizuku must be started from a computer with ADB, or by another supported setup."
+        ExecutionMode.SHIZUKU -> "Uses Shizuku's rish bridge after you import its two exported files and grant this app access."
     }
 
-    fun prepare(
-        context: Context,
-        setup: RuntimeSetup.Setup,
-        requestedCwd: String,
-        mode: ExecutionMode,
-        loginOnly: Boolean,
-    ): PreparedLaunch {
-        val appShim = installXdgOpen(context)
+    fun run(context: Context, mode: ExecutionMode, diagnostic: DeviceDiagnostic): String {
         return when (mode) {
-            ExecutionMode.NORMAL -> {
-                val home = File(context.filesDir, "home/normal").apply { mkdirs() }
-                val tmp = File(home, "tmp").apply { mkdirs() }
-                PreparedLaunch(
-                    executable = setup.loaderPath,
-                    arguments = engineArgs(setup.loaderPath, setup.libDir, setup.binPath, loginOnly),
-                    environment = environment(
-                        home.absolutePath, tmp.absolutePath, setup.binDir, setup.libDir,
-                        appShim.parentFile!!.absolutePath, setup.rgPath
-                    ),
-                    workingDirectory = requestedCwd,
-                )
-            }
-
+            ExecutionMode.NORMAL -> runProcess(diagnostic.argv)
             ExecutionMode.ROOT -> {
-                val su = findSu() ?: error("Magisk su was not found. Install/enable Magisk first.")
-                val home = ROOT_HOME
-                val tmp = "$ROOT_HOME/tmp"
-                val script = rootScript(
-                    home, tmp, setup.binDir, setup.libDir, setup.binPath, setup.loaderPath,
-                    appShim.parentFile!!.absolutePath, setup.rgPath, requestedCwd, loginOnly
-                )
-                PreparedLaunch(su, arrayOf("-c", script), emptyArray(), requestedCwd)
+                val su = findSu() ?: error("Magisk su was not found. Install and enable a root manager first.")
+                runProcess(listOf(su, "-c", shellQuote(diagnostic.argv)))
             }
-
             ExecutionMode.ADB -> {
-                val su = findSu() ?: error("ADB shell mode on this rooted phone needs Magisk su to switch to UID 2000.")
-                stageRuntimeWithRoot(su, setup, appShim)
-                val sharedBin = "$SHARED_ROOT/freebuff"
-                val sharedLib = "$SHARED_ROOT/glibc"
-                val sharedRg = if (setup.rgPath != null) "$SHARED_ROOT/rg/rg" else null
-                val home = SHELL_HOME
-                val cwd = resolveSharedCwd(requestedCwd)
-                val script = shellScript(
-                    home, "$home/tmp", sharedBin, sharedLib,
-                    "$sharedBin/freebuff", "$sharedLib/ld-linux-aarch64.so.1",
-                    "$SHARED_ROOT/bin", sharedRg, cwd, loginOnly
-                )
-                PreparedLaunch(su, arrayOf("2000", "-c", script), emptyArray(), cwd)
+                val uid = shizukuUid(context)
+                if (uid != 2000) {
+                    error("ADB mode needs Shizuku running with Android shell UID 2000. Current Shizuku UID: $uid. On Android 8, start Shizuku using ADB from a computer.")
+                }
+                runRish(context, shellQuote(diagnostic.argv))
             }
-
             ExecutionMode.SHIZUKU -> {
-                val rish = File(context.filesDir, "shizuku/rish")
-                val dex = File(context.filesDir, "shizuku/rish_shizuku.dex")
-                if (!rish.isFile || !dex.isFile) {
-                    error("Shizuku is not configured yet. Choose “Import Shizuku files” and select rish + rish_shizuku.dex exported by the Shizuku app.")
+                val uid = shizukuUid(context)
+                if (uid != 0 && uid != 2000) {
+                    error("Unexpected Shizuku identity UID $uid. Expected root (0) or Android shell (2000).")
                 }
-                try { Os.chmod(rish.absolutePath, 0x1ED) } catch (_: Exception) {}
-                val rishEnv = arrayOf(
-                    "RISH_APPLICATION_ID=${context.packageName}",
-                    "RISH_PRESERVE_ENV=1",
-                )
-                val uid = runRish(rish, rishEnv, "id -u")
-                    .lineSequence().mapNotNull { it.trim().toIntOrNull() }.lastOrNull()
-                    ?: error("Could not obtain Shizuku shell identity. Start Shizuku and grant Freebuff permission.")
-                val runtime = if (uid == 0) {
-                    RuntimePaths(setup.binDir, setup.libDir, setup.binPath, setup.loaderPath, setup.rgPath, appShim.parentFile!!.absolutePath)
-                } else {
-                    stageRuntimeThroughRish(context, rish, rishEnv, setup, appShim)
-                }
-                val home = "/data/local/tmp/freebuff-terminal-shizuku-home-$uid"
-                val cwd = resolveSharedCwd(requestedCwd)
-                val script = shellScript(
-                    home, "$home/tmp", runtime.binDir, runtime.libDir,
-                    runtime.binPath, runtime.loaderPath, runtime.shimDir, runtime.rgPath,
-                    cwd, loginOnly
-                )
-                PreparedLaunch(rish.absolutePath, arrayOf("-c", script), rishEnv + environment(
-                    home, "$home/tmp", runtime.binDir, runtime.libDir,
-                    runtime.shimDir, runtime.rgPath
-                ), cwd)
+                runRish(context, shellQuote(diagnostic.argv))
             }
         }
-    }
-
-    private data class RuntimePaths(
-        val binDir: String,
-        val libDir: String,
-        val binPath: String,
-        val loaderPath: String,
-        val rgPath: String?,
-        val shimDir: String,
-    )
-
-    private fun engineArgs(loader: String, libDir: String, binPath: String, loginOnly: Boolean): Array<String> =
-        if (loginOnly) arrayOf(loader, "--library-path", libDir, binPath, "login")
-        else arrayOf(loader, "--library-path", libDir, binPath)
-
-    private fun environment(
-        home: String,
-        tmp: String,
-        binDir: String,
-        libDir: String,
-        shimDir: String,
-        rgPath: String?,
-    ): Array<String> = buildList {
-        add("HOME=$home")
-        add("XDG_CONFIG_HOME=$home/.config")
-        add("FREEBUFF_CONFIG_DIR=$home/.config/manicode")
-        add("TERM=xterm-256color")
-        add("PATH=$shimDir:$binDir:$libDir:/system/bin:/system/xbin")
-        add("LD_LIBRARY_PATH=$libDir")
-        add("TMPDIR=$tmp")
-        add("CODEBUFF_WASM_DIR=$binDir")
-        add("CODEBUFF_IS_BINARY=true")
-        add("FREEBUFF_MODE=true")
-        add("DISPLAY=:0")
-        if (rgPath != null) add("CODEBUFF_RG_PATH=$rgPath")
-    }.toTypedArray()
-
-    private fun installXdgOpen(context: Context): File {
-        val dir = File(context.filesDir, "bin").apply { mkdirs() }
-        val script = File(dir, "xdg-open")
-        script.writeText(
-            "#!/system/bin/sh\n" +
-                "URL=\"\${1:-}\"\n" +
-                "case \"\$URL\" in http://*|https://*) ;; *) exit 2 ;; esac\n" +
-                "exec /system/bin/am start -a android.intent.action.VIEW -d \"\$URL\"\n"
-        )
-        Os.chmod(script.absolutePath, 0x1ED)
-        return script
     }
 
     private fun findSu(): String? =
         listOf("/system/bin/su", "/system/xbin/su", "/sbin/su")
             .firstOrNull { File(it).canExecute() }
 
-    private fun stageRuntimeWithRoot(su: String, setup: RuntimeSetup.Setup, shim: File) {
-        val commands = buildString {
-            append("rm -rf ").append(q(SHARED_ROOT)).append("; ")
-            append("mkdir -p ").append(q(SHARED_ROOT)).append(" ").append(q("$SHARED_ROOT/bin")).append("; ")
-            append("cp -R ").append(q(setup.binDir)).append(" ").append(q("$SHARED_ROOT/freebuff")).append("; ")
-            append("cp -R ").append(q(setup.libDir)).append(" ").append(q("$SHARED_ROOT/glibc")).append("; ")
-            if (setup.rgPath != null) {
-                append("mkdir -p ").append(q("$SHARED_ROOT/rg")).append("; ")
-                append("cp -R ").append(q(File(setup.rgPath).parentFile!!.absolutePath + "/." )).append(" ").append(q("$SHARED_ROOT/rg")).append("; ")
-            }
-            append("cp ").append(q(shim.absolutePath)).append(" ").append(q("$SHARED_ROOT/bin/xdg-open")).append("; ")
-            append("chmod -R a+rX ").append(q(SHARED_ROOT)).append("; ")
-            append("chmod 755 ").append(q("$SHARED_ROOT/freebuff/freebuff")).append(" ")
-                .append(q("$SHARED_ROOT/glibc/ld-linux-aarch64.so.1")).append(" ")
-                .append(q("$SHARED_ROOT/bin/xdg-open")).append("; ")
-            append("mkdir -p ").append(q(WORK_DIR)).append("; chmod 777 ").append(q(WORK_DIR))
+    private fun shizukuUid(context: Context): Int {
+        val rish = rishFile(context)
+        val dex = rishDexFile(context)
+        if (!rish.isFile || !dex.isFile) {
+            error("Shizuku files are missing. Use the mode menu → Import Shizuku files, and select rish followed by rish_shizuku.dex.")
         }
-        runSu(su, commands)
+        rish.setExecutable(true, false)
+        val output = runRish(context, "id -u")
+        return output.lineSequence().mapNotNull { it.trim().toIntOrNull() }.lastOrNull()
+            ?: error("Shizuku did not return a numeric UID. Start its service and grant Freebuff permission.")
     }
 
-    private fun stageRuntimeThroughRish(
-        context: Context,
-        rish: File,
-        rishEnv: Array<String>,
-        setup: RuntimeSetup.Setup,
-        shim: File,
-    ): RuntimePaths {
-        val external = context.getExternalFilesDir(null)
-            ?: error("Shared app storage is unavailable for Shizuku shell mode.")
-        val source = File(external, "freebuff-runtime-source")
-        copyDirectory(File(setup.binDir), File(source, "freebuff"))
-        copyDirectory(File(setup.libDir), File(source, "glibc"))
-        if (setup.rgPath != null) copyDirectory(File(setup.rgPath).parentFile!!, File(source, "rg"))
-        File(source, "bin").mkdirs()
-        File(shim.absolutePath).copyTo(File(source, "bin/xdg-open"), overwrite = true)
-
-        val stage = buildString {
-            append("rm -rf ").append(q(SHARED_ROOT)).append("; ")
-            append("mkdir -p ").append(q(SHARED_ROOT)).append("; ")
-            append("cp -R ").append(q(File(source, "freebuff").absolutePath)).append(" ").append(q("$SHARED_ROOT/freebuff")).append("; ")
-            append("cp -R ").append(q(File(source, "glibc").absolutePath)).append(" ").append(q("$SHARED_ROOT/glibc")).append("; ")
-            if (setup.rgPath != null) {
-                append("cp -R ").append(q(File(source, "rg").absolutePath)).append(" ").append(q("$SHARED_ROOT/rg")).append("; ")
-            }
-            append("mkdir -p ").append(q("$SHARED_ROOT/bin")).append("; ")
-            append("cp ").append(q(File(source, "bin/xdg-open").absolutePath)).append(" ").append(q("$SHARED_ROOT/bin/xdg-open")).append("; ")
-            append("chmod -R a+rX ").append(q(SHARED_ROOT)).append("; ")
-            append("chmod 755 ").append(q("$SHARED_ROOT/freebuff/freebuff")).append(" ")
-                .append(q("$SHARED_ROOT/glibc/ld-linux-aarch64.so.1")).append(" ")
-                .append(q("$SHARED_ROOT/bin/xdg-open"))
+    private fun runRish(context: Context, command: String): String {
+        val rish = rishFile(context)
+        if (!rish.isFile || !rishDexFile(context).isFile) {
+            error("Shizuku is not configured. Import rish and rish_shizuku.dex first.")
         }
-        runRish(rish, rishEnv, stage)
-        return RuntimePaths(
-            "$SHARED_ROOT/freebuff",
-            "$SHARED_ROOT/glibc",
-            "$SHARED_ROOT/freebuff/freebuff",
-            "$SHARED_ROOT/glibc/ld-linux-aarch64.so.1",
-            if (setup.rgPath != null) "$SHARED_ROOT/rg/rg" else null,
-            "$SHARED_ROOT/bin",
-        )
-    }
-
-    private fun rootScript(
-        home: String, tmp: String, binDir: String, libDir: String,
-        binPath: String, loaderPath: String, shimDir: String, rgPath: String?,
-        cwd: String, loginOnly: Boolean,
-    ): String {
-        val base = environment(home, tmp, binDir, libDir, shimDir, rgPath)
-        val vars = base.joinToString("; ") {
-            val key = it.substringBefore("=")
-            val value = it.substringAfter("=")
-            "export $key=${q(value)}"
-        }
-        val run = engineCommand(loaderPath, libDir, binPath, loginOnly)
-        return "mkdir -p ${q(home)} ${q(tmp)}; chmod 700 ${q(home)} ${q(tmp)}; " +
-            "cd ${q(cwd)} 2>/dev/null || cd ${q(WORK_DIR)} 2>/dev/null || true; " +
-            "$vars; umask 077; $run"
-    }
-
-    private fun shellScript(
-        home: String, tmp: String, binDir: String, libDir: String,
-        binPath: String, loaderPath: String, shimDir: String, rgPath: String?,
-        cwd: String, loginOnly: Boolean,
-    ): String {
-        val base = environment(home, tmp, binDir, libDir, shimDir, rgPath)
-        val vars = base.joinToString("; ") {
-            val key = it.substringBefore("=")
-            val value = it.substringAfter("=")
-            "export $key=${q(value)}"
-        }
-        val run = engineCommand(loaderPath, libDir, binPath, loginOnly)
-        return "mkdir -p ${q(home)} ${q(tmp)} ${q(WORK_DIR)}; chmod 700 ${q(home)} ${q(tmp)}; " +
-            "cd ${q(cwd)} 2>/dev/null || cd ${q(WORK_DIR)}; " +
-            "$vars; umask 077; $run"
-    }
-
-    private fun engineCommand(loader: String, libDir: String, binPath: String, loginOnly: Boolean): String {
-        val tail = if (loginOnly) " login" else ""
-        return "exec ${q(loader)} --library-path ${q(libDir)} ${q(binPath)}$tail"
-    }
-
-    private fun resolveSharedCwd(requested: String): String =
-        if (requested.startsWith("/data/user/") || requested.startsWith("/data/data/")) WORK_DIR else requested
-
-    private fun runSu(su: String, command: String): String {
-        val process = ProcessBuilder(su, "-c", command).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        if (!process.waitFor(180, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            error("Timed out while preparing the privileged Freebuff runtime.")
-        }
-        if (process.exitValue() != 0) {
-            error("Could not prepare the shell runtime (exit ${process.exitValue()}): ${output.take(500)}")
-        }
-        return output
-    }
-
-    private fun runRish(rish: File, env: Array<String>, command: String): String {
+        rish.setExecutable(true, false)
         val builder = ProcessBuilder(rish.absolutePath, "-c", command).redirectErrorStream(true)
-        env.forEach { item ->
-            builder.environment()[item.substringBefore("=")] = item.substringAfter("=")
-        }
+        builder.environment()["RISH_APPLICATION_ID"] = context.packageName
+        builder.environment()["RISH_PRESERVE_ENV"] = "1"
+        return runCaptured(builder)
+    }
+
+    private fun runProcess(argv: List<String>): String =
+        runCaptured(ProcessBuilder(argv).redirectErrorStream(true))
+
+    private fun runCaptured(builder: ProcessBuilder): String {
         val process = builder.start()
-        if (!process.waitFor(30, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            error("Shizuku did not answer. Confirm that its service is running and Freebuff has permission.")
+        val output = StringBuilder()
+        val reader = Thread {
+            try {
+                BufferedReader(InputStreamReader(process.inputStream)).use { input ->
+                    while (true) {
+                        val line = input.readLine() ?: break
+                        synchronized(output) {
+                            if (output.length < MAX_OUTPUT_CHARS) {
+                                output.append(line).append('\n')
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // The process may be terminated after a timeout.
+            }
+        }.apply { isDaemon = true; start() }
+
+        if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            process.destroy()
+            if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly()
+            reader.join(1200)
+            error("Diagnostic timed out after $COMMAND_TIMEOUT_SECONDS seconds.")
         }
-        val output = process.inputStream.bufferedReader().use { it.readText() }
+        reader.join(1500)
+        val result = synchronized(output) { output.toString().trim() }
         if (process.exitValue() != 0) {
-            error("Shizuku command failed (exit ${process.exitValue()}): ${output.take(500)}")
+            error("Command exited with status ${process.exitValue()}.${if (result.isNotEmpty()) "\n$result" else ""}")
         }
-        return output
+        return result.ifEmpty { "(No output)" }
     }
 
-    private fun copyDirectory(source: File, target: File) {
-        if (target.exists()) target.deleteRecursively()
-        source.copyRecursively(target, overwrite = true)
-    }
-
-    private fun q(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+    private fun shellQuote(argv: List<String>): String =
+        argv.joinToString(" ") { "'" + it.replace("'", "'\\''") + "'" }
 }
