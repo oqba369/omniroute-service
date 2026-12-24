@@ -88,7 +88,7 @@ object ExecutionModeSupport {
                 }
                 try { Os.chmod(rish.absolutePath, 0x1ED) } catch (_: Exception) {}
                 val rishEnv = arrayOf(
-                    "RISH_APPLICATION_ID=\${context.packageName}",
+                    "RISH_APPLICATION_ID=${context.packageName}",
                     "RISH_PRESERVE_ENV=1",
                 )
                 val uid = runRish(rish, rishEnv, "id -u")
@@ -237,11 +237,11 @@ object ExecutionModeSupport {
         val vars = base.joinToString("; ") {
             val key = it.substringBefore("=")
             val value = it.substringAfter("=")
-            "export $key=\${q(value)}"
+            "export $key=${q(value)}"
         }
         val run = engineCommand(loaderPath, libDir, binPath, loginOnly)
-        return "mkdir -p \${q(home)} \${q(tmp)}; chmod 700 \${q(home)} \${q(tmp)}; " +
-            "cd \${q(cwd)} 2>/dev/null || cd \${q(WORK_DIR)} 2>/dev/null || true; " +
+        return "mkdir -p ${q(home)} ${q(tmp)}; chmod 700 ${q(home)} ${q(tmp)}; " +
+            "cd ${q(cwd)} 2>/dev/null || cd ${q(WORK_DIR)} 2>/dev/null || true; " +
             "$vars; umask 077; $run"
     }
 
@@ -254,17 +254,17 @@ object ExecutionModeSupport {
         val vars = base.joinToString("; ") {
             val key = it.substringBefore("=")
             val value = it.substringAfter("=")
-            "export $key=\${q(value)}"
+            "export $key=${q(value)}"
         }
         val run = engineCommand(loaderPath, libDir, binPath, loginOnly)
-        return "mkdir -p \${q(home)} \${q(tmp)} \${q(WORK_DIR)}; chmod 700 \${q(home)} \${q(tmp)}; " +
-            "cd \${q(cwd)} 2>/dev/null || cd \${q(WORK_DIR)}; " +
+        return "mkdir -p ${q(home)} ${q(tmp)} ${q(WORK_DIR)}; chmod 700 ${q(home)} ${q(tmp)}; " +
+            "cd ${q(cwd)} 2>/dev/null || cd ${q(WORK_DIR)}; " +
             "$vars; umask 077; $run"
     }
 
     private fun engineCommand(loader: String, libDir: String, binPath: String, loginOnly: Boolean): String {
         val tail = if (loginOnly) " login" else ""
-        return "exec \${q(loader)} --library-path \${q(libDir)} \${q(binPath)}$tail"
+        return "exec ${q(loader)} --library-path ${q(libDir)} ${q(binPath)}$tail"
     }
 
     private fun resolveSharedCwd(requested: String): String =
@@ -278,7 +278,7 @@ object ExecutionModeSupport {
             error("Timed out while preparing the privileged Freebuff runtime.")
         }
         if (process.exitValue() != 0) {
-            error("Could not prepare the shell runtime (exit \${process.exitValue()}): \${output.take(500)}")
+            error("Could not prepare the shell runtime (exit ${process.exitValue()}): ${output.take(500)}")
         }
         return output
     }
@@ -295,7 +295,7 @@ object ExecutionModeSupport {
         }
         val output = process.inputStream.bufferedReader().use { it.readText() }
         if (process.exitValue() != 0) {
-            error("Shizuku command failed (exit \${process.exitValue()}): \${output.take(500)}")
+            error("Shizuku command failed (exit ${process.exitValue()}): ${output.take(500)}")
         }
         return output
     }
