@@ -73,7 +73,7 @@ object ExecutionModeSupport {
                 val home = SHELL_HOME
                 val cwd = resolveSharedCwd(requestedCwd)
                 val script = shellScript(
-                    home, "$home/tmp", "$SHARED_ROOT/bin", sharedBin, sharedLib,
+                    home, "$home/tmp", sharedBin, sharedLib,
                     "$sharedBin/freebuff", "$sharedLib/ld-linux-aarch64.so.1",
                     "$SHARED_ROOT/bin", sharedRg, cwd, loginOnly
                 )
@@ -102,7 +102,7 @@ object ExecutionModeSupport {
                 val home = "/data/local/tmp/freebuff-terminal-shizuku-home-$uid"
                 val cwd = resolveSharedCwd(requestedCwd)
                 val script = shellScript(
-                    home, "$home/tmp", runtime.shimDir, runtime.binDir, runtime.libDir,
+                    home, "$home/tmp", runtime.binDir, runtime.libDir,
                     runtime.binPath, runtime.loaderPath, runtime.shimDir, runtime.rgPath,
                     cwd, loginOnly
                 )
