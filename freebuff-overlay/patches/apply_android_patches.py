@@ -243,7 +243,7 @@ toolbar = """    private fun buildToolbar(): View {
         val transcript = try {
             changedSession.getEmulator()?.getScreen()?.getTranscriptTextWithFullLinesJoined() ?: ""
         } catch (_: Exception) { "" }
-        val url = transcript.split(Regex("\\s+"))
+        val url = transcript.split(Regex("\\\\s+"))
             .firstOrNull { it.startsWith("https://freebuff.com/login?") }
             ?.trimEnd('.', ',', ')', ']', '>')
         if (url.isNullOrBlank()) return
