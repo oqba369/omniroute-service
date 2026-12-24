@@ -20,7 +20,7 @@ once("import android.widget.Toast\n\nclass MainActivity",
 once("private const val REQ_PICK_DIR = 1001\n    }",
      "private const val REQ_PICK_DIR = 1001\n        private const val REQ_IMPORT_RISH = 1002\n        private const val REQ_IMPORT_RISH_DEX = 1003\n    }", "request codes")
 once('private var cwd: String = ""',
-     'private var cwd: String = ""\n    private var executionMode: ExecutionMode = ExecutionMode.NORMAL\n    private lateinit var modeButton: TextView', "mode fields")
+     'private var cwd: String = ""\n    private var executionMode: ExecutionMode = ExecutionMode.NORMAL\n    private lateinit var modeButton: TextView\n    private var loginFlowActive: Boolean = false', "mode fields")
 once("""        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#0D1117"))
@@ -50,6 +50,7 @@ new = """    private fun prepareAndLaunch(loginOnly: Boolean = false) {
                 val prepared = ExecutionModeSupport.prepare(this, setup, cwd, executionMode, loginOnly)
                 runOnUiThread {
                     Toast.makeText(this, "Launching Freebuff (${executionMode.title})...", Toast.LENGTH_SHORT).show()
+                    loginFlowActive = loginOnly
                     launchSession(prepared)
                 }
             } catch (e: Exception) {
@@ -249,7 +250,31 @@ result_handler = """    @Deprecated("Deprecated in Java")
 
 """
 s = s[:start] + result_handler + s[end:]
+finished_handler = """
+    internal fun onTerminalSessionFinished(exitCode: Int) {
+        if (loginFlowActive && exitCode == 0) {
+            loginFlowActive = false
+            showToast("Sign-in complete. Opening Freebuff...")
+            terminalView.postDelayed({ prepareAndLaunch() }, 800)
+        } else {
+            loginFlowActive = false
+            showToast("Freebuff ended (exit " + exitCode + "). Tap restart to relaunch.")
+        }
+    }
+
+"""
+insert_handler = s.index("    fun getClipboardText()")
+s = s[:insert_handler] + finished_handler + s[insert_handler:]
 main.write_text(s)
+
+client = root / "app/src/main/java/com/freebuff/terminal/FreebuffSessionClient.kt"
+cs = client.read_text()
+begin = cs.index("    override fun onSessionFinished")
+finish = cs.index("\n    }", begin) + len("\n    }")
+cs = cs[:begin] + """    override fun onSessionFinished(@NonNull finishedSession: TerminalSession) {
+        activity.onTerminalSessionFinished(finishedSession.exitStatus)
+    }""" + cs[finish:]
+client.write_text(cs)
 
 g = gradle.read_text()
 if "versionCode = 1" not in g: raise SystemExit("Gradle versionCode anchor not found")
