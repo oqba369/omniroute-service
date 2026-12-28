@@ -41,12 +41,17 @@ class ChatActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(16, 18, 23)
         window.navigationBarColor = Color.rgb(16, 18, 23)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         web = WebView(this).apply {
             setBackgroundColor(Color.rgb(16,18,23))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webChromeClient = WebChromeClient()
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                    return !url.startsWith("file:///android_asset/")
+                }
+            }
             addJavascriptInterface(Bridge(), "Android")
         }
         terminalView = TerminalView(this, null).apply { visibility = View.INVISIBLE; setTextSize(12) }
@@ -71,6 +76,10 @@ class ChatActivity : Activity() {
     }
 
     private fun startFreebuff(id: String, login: Boolean = false) {
+        if (!id.matches(Regex("[A-Za-z0-9_-]{1,80}"))) {
+            emit("error", "Invalid chat session identifier")
+            return
+        }
         activeId = id
         val existing = sessions[id]
         if (existing != null && !login) {
@@ -120,7 +129,7 @@ class ChatActivity : Activity() {
         }
         override fun onTitleChanged(@NonNull changedSession: TerminalSession) {}
         override fun onSessionFinished(@NonNull finishedSession: TerminalSession) {
-            sessions.remove(chatId)
+            if (sessions[chatId] === finishedSession) sessions.remove(chatId)
             if (loginPendingSessionId == chatId) loginPendingSessionId = null
             if (chatId == activeId) runOnUiThread { emit("status", "Freebuff process ended (exit "+finishedSession.exitStatus+"). Start agent to continue.") }
         }
