@@ -53,6 +53,9 @@ class ChatActivity : Activity() {
             settings.domStorageEnabled = true
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    publishNetworkState()
+                }
                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
                     return !url.startsWith("file:///android_asset/")
                 }
