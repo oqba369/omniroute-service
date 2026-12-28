@@ -170,11 +170,21 @@ class ChatActivity : Activity() {
                                 p.redirectErrorStream(true)
                                 val process = p.start()
                                 val output = StringBuilder()
-                                BufferedReader(InputStreamReader(process.inputStream)).use { r ->
-                                    while (true) { val line=r.readLine() ?: break; if(output.length<16000) output.append(line).append('\n') }
+                                val reader = Thread {
+                                    BufferedReader(InputStreamReader(process.inputStream)).use { r ->
+                                        while (true) {
+                                            val line = r.readLine() ?: break
+                                            synchronized(output) { if (output.length < 16000) output.append(line).append('\n') }
+                                        }
+                                    }
+                                }.apply { isDaemon = true; start() }
+                                if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                                    process.destroyForcibly()
+                                    reader.join(1500)
+                                    throw IllegalStateException("Command timed out")
                                 }
-                                if (!process.waitFor(60, TimeUnit.SECONDS)) { process.destroyForcibly(); throw IllegalStateException("Command timed out") }
-                                val result = (output.toString()+"\n[exit "+process.exitValue()+"]").take(16000)
+                                reader.join(1500)
+                                val result = synchronized(output) { (output.toString()+"\n[exit "+process.exitValue()+"]").take(16000) }
                                 runOnUiThread { emit("shell", result) }
                             } catch(e: Exception) { runOnUiThread { emit("error", e.message ?: "Shell failed") } }
                         }
