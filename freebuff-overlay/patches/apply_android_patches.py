@@ -406,7 +406,7 @@ old = """        <activity
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>"""
-new = """        <activity android:name=".ChatActivity" android:exported="true">
+new = """        <activity android:name=".ChatActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
