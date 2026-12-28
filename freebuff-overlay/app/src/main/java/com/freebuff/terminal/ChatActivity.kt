@@ -156,7 +156,7 @@ class ChatActivity : Activity() {
             if (loginPendingSessionId == chatId) {
                 val clean = txt.replace(Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]"), "")
                 val url = Regex("https://[^\\s\\u0000]+").find(clean)?.value
-                    ?.trimEnd('.', ',', ';', ')', ']', '}', '>', '"', '\\'')
+                    ?.trimEnd('.', ',', ';', ')', ']', '}', '>', '"')
                 if (!url.isNullOrBlank()) {
                     loginPendingSessionId = null
                     runOnUiThread {
