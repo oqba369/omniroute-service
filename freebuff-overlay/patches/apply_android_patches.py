@@ -386,26 +386,17 @@ main.write_text(s)
 g = gradle.read_text()
 if "versionCode = 1" not in g:
     raise SystemExit("expected clean upstream versionCode anchor not found")
-g = g.replace("versionCode = 1", "versionCode = 3")
-g = g.replace('versionName = "1.0"', 'versionName = "1.2"')
+g = g.replace("versionCode = 1", "versionCode = 4")
+g = g.replace('versionName = "1.0"', 'versionName = "1.3"')
 gradle.write_text(g)
 
 print("Applied Freebuff login flow, toolbar and four device diagnostic modes.")
 
 
-# Install the ChatGPT-style WebView shell as the launcher while keeping the
-# upstream terminal activity available from the chat UI.
+# Install the chat interface as the launcher; keep the original terminal activity.
 manifest = root / "app/src/main/AndroidManifest.xml"
 m = manifest.read_text()
-if 'android:name=".ChatActivity"' not in m:
-    m = m.replace(
-        '<activity\\n            android:name=".MainActivity"',
-        '<activity android:name=".ChatActivity" android:exported="true" />\\n\\n        <activity\\n            android:name=".MainActivity"'
-    )
-    m = m.replace('android:name="android.intent.action.MAIN"','android:name="android.intent.action.MAIN"',1)
-    m = m.replace('android:name=".MainActivity"','android:name=".MainActivity"',1)
-    # Move the launcher filter from MainActivity to ChatActivity.
-    old = '''        <activity
+old = """        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
@@ -414,8 +405,8 @@ if 'android:name=".ChatActivity"' not in m:
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>'''
-    new = '''        <activity android:name=".ChatActivity" android:exported="true">
+        </activity>"""
+new = """        <activity android:name=".ChatActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -425,8 +416,8 @@ if 'android:name=".ChatActivity"' not in m:
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:launchMode="singleTask" />'''
-    if old not in m:
-        raise SystemExit("Launcher activity manifest anchor not found")
-    manifest.write_text(m.replace(old, new))
+            android:launchMode="singleTask" />"""
+if old not in m:
+    raise SystemExit("Launcher activity manifest anchor not found")
+manifest.write_text(m.replace(old, new))
 print("Installed Freebuff Chat launcher.")
