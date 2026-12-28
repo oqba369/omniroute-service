@@ -3,7 +3,7 @@ name: Build Freebuff Android APK
 on:
   push:
     branches:
-      - freebuff-phone-agent
+      - freebuff-chat-ui
     paths:
       - ".github/workflows/build-freebuff-apk.yml"
       - "freebuff-overlay/**"
@@ -80,7 +80,7 @@ jobs:
       - name: Checkout Freebuff Android customizations
         uses: actions/checkout@v4
         with:
-          ref: freebuff-phone-agent
+          ref: freebuff-chat-ui
           path: freebuff-custom
 
       - name: Checkout Android wrapper source
