@@ -93,6 +93,9 @@ jobs:
       - name: Apply Android app customizations
         run: |
           cp freebuff-custom/freebuff-overlay/app/src/main/java/com/freebuff/terminal/ExecutionModeSupport.kt freebuff-terminal/app/src/main/java/com/freebuff/terminal/ExecutionModeSupport.kt
+          cp freebuff-custom/freebuff-overlay/app/src/main/java/com/freebuff/terminal/ChatActivity.kt freebuff-terminal/app/src/main/java/com/freebuff/terminal/ChatActivity.kt
+          mkdir -p freebuff-terminal/app/src/main/assets
+          cp freebuff-custom/freebuff-overlay/app/src/main/assets/chat.html freebuff-terminal/app/src/main/assets/chat.html
           python3 freebuff-custom/freebuff-overlay/patches/apply_android_patches.py freebuff-terminal
 
       - name: Set up JDK 17
