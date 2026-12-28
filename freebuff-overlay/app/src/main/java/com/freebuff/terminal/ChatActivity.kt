@@ -13,6 +13,10 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
+import com.termux.view.TerminalView
+import android.widget.FrameLayout
+import android.view.View
+import android.view.ViewGroup
 import androidx.annotation.NonNull
 import androidx.annotation.Nullable
 import java.io.BufferedReader
@@ -24,6 +28,7 @@ import org.json.JSONObject
 
 class ChatActivity : Activity() {
     private lateinit var web: WebView
+    private lateinit var terminalView: TerminalView
     private var session: TerminalSession? = null
     private val executor = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("freebuff_chats", MODE_PRIVATE) }
@@ -42,7 +47,11 @@ class ChatActivity : Activity() {
             webViewClient = WebViewClient()
             addJavascriptInterface(Bridge(), "Android")
         }
-        setContentView(web)
+        terminalView = TerminalView(this, null).apply { visibility = View.INVISIBLE; setTextSize(1) }
+        val frame = FrameLayout(this)
+        frame.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(terminalView, FrameLayout.LayoutParams(1, 1))
+        setContentView(frame)
         web.loadUrl("file:///android_asset/chat.html")
         executor.execute {
             try {
@@ -76,12 +85,14 @@ class ChatActivity : Activity() {
             "CODEBUFF_IS_BINARY=true", "FREEBUFF_MODE=true"
         )
         session = TerminalSession(s.loaderPath, s.homeDir, args, env, 5000, Client())
+        terminalView.attachSession(session)
+        terminalView.updateSize()
         emit("status", if (login) "Starting browser sign-in…" else "Freebuff session started")
     }
 
     private inner class Client : TerminalSessionClient {
         override fun onTextChanged(@NonNull changedSession: TerminalSession) {
-            val txt = try { changedSession.emulator?.screen?.transcriptTextWithFullLinesJoined ?: "" } catch (_: Exception) { "" }
+            val txt = try { changedSession.getEmulator()?.getScreen()?.getTranscriptTextWithFullLinesJoined() ?: "" } catch (_: Exception) { "" }
             val safe = JSONObject.quote(txt.takeLast(12000))
             runOnUiThread { web.evaluateJavascript("window.onTerminalOutput && window.onTerminalOutput($safe)", null) }
             if (loginPending) {
