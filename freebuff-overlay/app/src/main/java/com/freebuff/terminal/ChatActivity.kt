@@ -117,12 +117,16 @@ class ChatActivity : Activity() {
             val safe = JSONObject.quote(txt.takeLast(12000))
             if (chatId == activeId) runOnUiThread { web.evaluateJavascript("window.onTerminalOutput && window.onTerminalOutput($safe)", null) }
             if (loginPendingSessionId == chatId) {
-                val url = Regex("https://[^\\s]+").find(txt)?.value
+                val clean = txt.replace(Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]"), "")
+                val url = Regex("https://[^\\s\\u0000]+").find(clean)?.value
+                    ?.trimEnd('.', ',', ';', ')', ']', '}', '>', '"', '\\'')
                 if (!url.isNullOrBlank()) {
                     loginPendingSessionId = null
                     runOnUiThread {
-                        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                        catch (_: Exception) { emit("error", "Could not open browser: "+url) }
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            emit("status", "Sign-in page opened. Complete login in your browser, then return here.")
+                        } catch (_: Exception) { emit("error", "Could not open browser. Sign-in URL: "+url) }
                     }
                 }
             }
