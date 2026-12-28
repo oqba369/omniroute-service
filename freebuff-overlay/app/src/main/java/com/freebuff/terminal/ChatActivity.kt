@@ -120,7 +120,9 @@ class ChatActivity : Activity() {
         }
         override fun onTitleChanged(@NonNull changedSession: TerminalSession) {}
         override fun onSessionFinished(@NonNull finishedSession: TerminalSession) {
-            if (chatId == activeId) runOnUiThread { emit("status", "Freebuff process ended (exit "+finishedSession.exitStatus+")") }
+            sessions.remove(chatId)
+            if (loginPendingSessionId == chatId) loginPendingSessionId = null
+            if (chatId == activeId) runOnUiThread { emit("status", "Freebuff process ended (exit "+finishedSession.exitStatus+"). Start agent to continue.") }
         }
         override fun onCopyTextToClipboard(@NonNull session: TerminalSession, text: String) {}
         override fun onPasteTextFromClipboard(@Nullable session: TerminalSession?) {}
