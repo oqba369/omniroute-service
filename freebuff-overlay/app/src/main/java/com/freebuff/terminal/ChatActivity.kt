@@ -47,10 +47,10 @@ class ChatActivity : Activity() {
             webViewClient = WebViewClient()
             addJavascriptInterface(Bridge(), "Android")
         }
-        terminalView = TerminalView(this, null).apply { visibility = View.INVISIBLE; setTextSize(1) }
+        terminalView = TerminalView(this, null).apply { visibility = View.INVISIBLE; setTextSize(12) }
         val frame = FrameLayout(this)
         frame.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        frame.addView(terminalView, FrameLayout.LayoutParams(1, 1))
+        frame.addView(terminalView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
         web.loadUrl("file:///android_asset/chat.html")
         executor.execute {
