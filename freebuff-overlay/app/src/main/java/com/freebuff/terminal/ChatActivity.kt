@@ -5,6 +5,9 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -35,6 +38,8 @@ class ChatActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("freebuff_chats", MODE_PRIVATE) }
     private var setup: RuntimeSetup.Setup? = null
+    private lateinit var connectivityManager: ConnectivityManager
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var loginPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,6 +65,7 @@ class ChatActivity : Activity() {
         frame.addView(terminalView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(frame)
         web.loadUrl("file:///android_asset/chat.html")
+        registerNetworkMonitor()
         executor.execute {
             try {
                 setup = RuntimeSetup.prepare(applicationContext)
@@ -68,6 +74,34 @@ class ChatActivity : Activity() {
                 runOnUiThread { emit("error", "Runtime setup failed: " + (e.message ?: "unknown error")) }
             }
         }
+    }
+
+
+    private fun hasValidatedInternet(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun publishNetworkState() {
+        val online = hasValidatedInternet()
+        web.post {
+            web.evaluateJavascript("window.setInternetStatus && window.setInternetStatus(" + online + ")", null)
+        }
+    }
+
+    private fun registerNetworkMonitor() {
+        connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { publishNetworkState() }
+            override fun onLost(network: Network) { publishNetworkState() }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { publishNetworkState() }
+        }
+        networkCallback = callback
+        try { connectivityManager.registerDefaultNetworkCallback(callback) } catch (_: Exception) { }
+        publishNetworkState()
     }
 
     private fun emit(type: String, value: String) {
@@ -212,6 +246,7 @@ class ChatActivity : Activity() {
     override fun onDestroy() {
         sessions.values.forEach { it.finishIfRunning() }
         sessions.clear()
+        try { networkCallback?.let { connectivityManager.unregisterNetworkCallback(it) } } catch (_: Exception) { }
         executor.shutdownNow()
         web.destroy()
         super.onDestroy()
