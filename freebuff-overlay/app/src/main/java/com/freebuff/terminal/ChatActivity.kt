@@ -84,8 +84,9 @@ class ChatActivity : Activity() {
             "CODEBUFF_RG_PATH="+(s.rgPath ?: ""), "CODEBUFF_WASM_DIR="+s.binDir,
             "CODEBUFF_IS_BINARY=true", "FREEBUFF_MODE=true"
         )
-        session = TerminalSession(s.loaderPath, s.homeDir, args, env, 5000, Client())
-        terminalView.attachSession(session)
+        val newSession = TerminalSession(s.loaderPath, s.homeDir, args, env, 5000, Client())
+        session = newSession
+        terminalView.attachSession(newSession)
         terminalView.updateSize()
         emit("status", if (login) "Starting browser sign-in…" else "Freebuff session started")
     }
