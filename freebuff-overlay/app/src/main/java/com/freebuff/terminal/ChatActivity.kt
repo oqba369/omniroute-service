@@ -29,7 +29,9 @@ import org.json.JSONObject
 class ChatActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var terminalView: TerminalView
-    private var session: TerminalSession? = null
+    private val sessions = mutableMapOf<String, TerminalSession>()
+    private var activeId = "default"
+    private var loginPendingSessionId: String? = null
     private val executor = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("freebuff_chats", MODE_PRIVATE) }
     private var setup: RuntimeSetup.Setup? = null
@@ -68,38 +70,47 @@ class ChatActivity : Activity() {
         web.evaluateJavascript("window.onNativeEvent && window.onNativeEvent("+JSONObject.quote(type)+","+json+")", null)
     }
 
-    private fun startFreebuff(login: Boolean = false) {
+    private fun startFreebuff(id: String, login: Boolean = false) {
+        activeId = id
+        val existing = sessions[id]
+        if (existing != null && !login) {
+            terminalView.attachSession(existing)
+            terminalView.updateSize()
+            emit("status", "Reconnected to this chat's Freebuff process")
+            return
+        }
         val s = setup ?: run { emit("error", "Freebuff is still preparing"); return }
-        session?.finishIfRunning()
-        loginPending = login
+        if (login) existing?.finishIfRunning()
+        loginPendingSessionId = if (login) id else null
         val binDir = java.io.File(filesDir, "bin").apply { mkdirs() }
         val launcher = java.io.File(binDir, "xdg-open")
         launcher.writeText("#!/system/bin/sh\ncase \"\$1\" in http://*|https://*) exec /system/bin/am start -a android.intent.action.VIEW -d \"\$1\";; esac\n")
         launcher.setExecutable(true, false)
         val args = arrayOf(s.loaderPath, "--library-path", s.libDir, s.binPath) + if (login) arrayOf("login") else emptyArray()
+        val sessionHome = java.io.File(filesDir, "sessions/"+id+"/home").apply { mkdirs() }
         val env = arrayOf(
-            "HOME="+s.homeDir, "TERM=xterm-256color",
+            "HOME="+sessionHome.absolutePath, "TERM=xterm-256color",
             "PATH="+binDir.absolutePath+":"+s.binDir+":"+s.libDir+":/system/bin:/system/xbin",
             "LD_LIBRARY_PATH="+s.libDir, "TMPDIR="+s.tmpDir,
             "CODEBUFF_RG_PATH="+(s.rgPath ?: ""), "CODEBUFF_WASM_DIR="+s.binDir,
             "CODEBUFF_IS_BINARY=true", "FREEBUFF_MODE=true"
         )
-        val newSession = TerminalSession(s.loaderPath, s.homeDir, args, env, 5000, Client())
-        session = newSession
+        val newSession = TerminalSession(s.loaderPath, sessionHome.absolutePath, args, env, 5000, Client(id))
+        sessions[id] = newSession
         terminalView.attachSession(newSession)
         terminalView.updateSize()
         emit("status", if (login) "Starting browser sign-in…" else "Freebuff session started")
     }
 
-    private inner class Client : TerminalSessionClient {
+    private inner class Client(private val chatId: String) : TerminalSessionClient {
         override fun onTextChanged(@NonNull changedSession: TerminalSession) {
             val txt = try { changedSession.getEmulator()?.getScreen()?.getTranscriptTextWithFullLinesJoined() ?: "" } catch (_: Exception) { "" }
             val safe = JSONObject.quote(txt.takeLast(12000))
-            runOnUiThread { web.evaluateJavascript("window.onTerminalOutput && window.onTerminalOutput($safe)", null) }
-            if (loginPending) {
+            if (chatId == activeId) runOnUiThread { web.evaluateJavascript("window.onTerminalOutput && window.onTerminalOutput($safe)", null) }
+            if (loginPendingSessionId == chatId) {
                 val url = Regex("https://[^\\s]+").find(txt)?.value
                 if (!url.isNullOrBlank()) {
-                    loginPending = false
+                    loginPendingSessionId = null
                     runOnUiThread {
                         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                         catch (_: Exception) { emit("error", "Could not open browser: "+url) }
@@ -109,7 +120,7 @@ class ChatActivity : Activity() {
         }
         override fun onTitleChanged(@NonNull changedSession: TerminalSession) {}
         override fun onSessionFinished(@NonNull finishedSession: TerminalSession) {
-            runOnUiThread { emit("status", "Freebuff process ended (exit "+finishedSession.exitStatus+")") }
+            if (chatId == activeId) runOnUiThread { emit("status", "Freebuff process ended (exit "+finishedSession.exitStatus+")") }
         }
         override fun onCopyTextToClipboard(@NonNull session: TerminalSession, text: String) {}
         override fun onPasteTextFromClipboard(@Nullable session: TerminalSession?) {}
@@ -128,10 +139,10 @@ class ChatActivity : Activity() {
     }
 
     private inner class Bridge {
-        @JavascriptInterface fun login() { runOnUiThread { startFreebuff(true) } }
-        @JavascriptInterface fun newSession() { runOnUiThread { startFreebuff(false) } }
-        @JavascriptInterface fun send(text: String) {
-            val s = session
+        @JavascriptInterface fun login(id: String) { runOnUiThread { startFreebuff(id, true) } }
+        @JavascriptInterface fun newSession(id: String) { runOnUiThread { startFreebuff(id, false) } }
+        @JavascriptInterface fun send(id: String, text: String) {
+            val s = sessions[id]
             if (s == null) { runOnUiThread { emit("error", "Start a Freebuff session first") }; return }
             val bytes = (text + "\n").toByteArray(StandardCharsets.UTF_8)
             s.write(bytes, 0, bytes.size)
@@ -173,7 +184,8 @@ class ChatActivity : Activity() {
     }
 
     override fun onDestroy() {
-        session?.finishIfRunning()
+        sessions.values.forEach { it.finishIfRunning() }
+        sessions.clear()
         executor.shutdownNow()
         web.destroy()
         super.onDestroy()
