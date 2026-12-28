@@ -396,6 +396,10 @@ print("Applied Freebuff login flow, toolbar and four device diagnostic modes.")
 # Install the chat interface as the launcher; keep the original terminal activity.
 manifest = root / "app/src/main/AndroidManifest.xml"
 m = manifest.read_text()
+if "android.permission.ACCESS_NETWORK_STATE" not in m:
+    m = m.replace("<manifest", '<manifest', 1)
+    end = m.find(">")
+    m = m[:end + 1] + '\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />' + m[end + 1:]
 old = """        <activity
             android:name=".MainActivity"
             android:exported="true"
